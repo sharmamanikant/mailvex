@@ -82,6 +82,11 @@ class Settings:
     transactional_email_from: str = ""
     password_reset_url: str = "http://localhost:5173/reset-password"
     public_base_url: str = "http://localhost:8000"
+    # Public marketing site routing. support_email is the destination for
+    # contact-form notifications; when empty, submissions are still persisted
+    # but no email is sent.
+    support_email: str = ""
+    public_site_url: str = "https://mailvex.in"
     webhook_secrets: dict[str, str] = field(default_factory=dict)  # provider -> HMAC secret
     ai_provider: str = "mock"
     ai_monthly_budget_usd: float = 0.0
@@ -277,6 +282,8 @@ class Settings:
             transactional_email_from=os.getenv("TRANSACTIONAL_EMAIL_FROM", ""),
             password_reset_url=os.getenv("PASSWORD_RESET_URL", "http://localhost:5173/reset-password"),
             public_base_url=os.getenv("PUBLIC_BASE_URL", "http://localhost:8000"),
+            support_email=os.getenv("SUPPORT_EMAIL", ""),
+            public_site_url=os.getenv("PUBLIC_SITE_URL", "https://mailvex.in"),
             webhook_secrets=_webhook_secrets(os.getenv("WEBHOOK_SECRETS", "")),
             ai_provider=os.getenv("AI_PROVIDER", "mock"),
             ai_monthly_budget_usd=float(os.getenv("AI_MONTHLY_BUDGET_USD", "0")),

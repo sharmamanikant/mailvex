@@ -69,7 +69,7 @@ describe('App access token lifecycle', () => {
 
     renderApp()
 
-    expect(await screen.findByRole('link', { name: /All Contacts/i })).toBeInTheDocument()
+    expect((await screen.findAllByRole('link', { name: /All Contacts/i })).length).toBeGreaterThan(0)
     expect(mocks.refresh).toHaveBeenCalled()
     expect(mocks.me).toHaveBeenCalledWith(fresh)
     await waitFor(() => expect(localStorage.getItem('crcrm_access_token')).toBe(fresh))
@@ -84,7 +84,7 @@ describe('App access token lifecycle', () => {
 
     renderApp()
 
-    expect(await screen.findByRole('link', { name: /All Contacts/i })).toBeInTheDocument()
+    expect((await screen.findAllByRole('link', { name: /All Contacts/i })).length).toBeGreaterThan(0)
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalled())
     await waitFor(() => expect(localStorage.getItem('crcrm_access_token')).toBe(renewed))
   })

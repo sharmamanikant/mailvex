@@ -2357,3 +2357,23 @@ class SenderPoolMember(TenantOwnedMixin, Base):
         ),
         Index("ix_sender_pool_members_tenant", "tenant_id"),
     )
+
+
+class ContactSubmission(UUIDTimestampMixin, Base):
+    """A public contact-form submission.
+
+    This is intentionally **not** tenant-owned: it is submitted by anonymous
+    visitors to the public marketing site, before any workspace exists. The
+    record is stored so no enquiry is lost when email delivery is unavailable.
+    """
+
+    __tablename__ = "contact_submissions"
+
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    organization: Mapped[str | None] = mapped_column(String(200))
+    subject: Mapped[str | None] = mapped_column(String(200))
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="RECEIVED", nullable=False)
+    source_ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(400))

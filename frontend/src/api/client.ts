@@ -48,6 +48,22 @@ export type ComplianceProfile = {
   safety_thresholds: Record<string, unknown>
 }
 
+export type ContactRequest = {
+  name: string
+  email: string
+  organization?: string
+  subject?: string
+  message: string
+  website?: string
+}
+
+export type ContactResponse = { status: string; message: string }
+
+export const contactApi = {
+  submit: (payload: ContactRequest) =>
+    request<ContactResponse>('/contact', { method: 'POST', body: JSON.stringify(payload) }),
+}
+
 export const policyApi = {
   status: (accessToken: string) => request<PoliciesStatus>('/policies/status', { headers: { Authorization: `Bearer ${accessToken}` } }),
   document: (policyType: string, accessToken: string) => request<PolicyDocument>(`/policies/documents/${policyType}`, { headers: { Authorization: `Bearer ${accessToken}` } }),

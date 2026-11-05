@@ -35,15 +35,47 @@ import ComplianceCenter from './pages/ComplianceCenter'
 import PolicyAcceptance from './pages/PolicyAcceptance'
 import Conversations from './pages/Conversations'
 import AnalyticsDashboard from './pages/AnalyticsDashboard'
+import Launcher from './pages/Launcher'
 import Inbox from './pages/Inbox'
 import Reports from './pages/Reports'
 import Usage from './pages/Usage'
 import OpsCenter from './pages/OpsCenter'
 import AdminWorkspace from './pages/AdminWorkspace'
 import PlatformAdmin from './pages/PlatformAdmin'
+import PublicLayout from './components/public/PublicLayout'
+import Home from './pages/public/Home'
+import Features from './pages/public/Features'
+import HowItWorks from './pages/public/HowItWorks'
+import Pricing from './pages/public/Pricing'
+import Security from './pages/public/Security'
+import ContactPage from './pages/public/Contact'
+import Terms from './pages/public/Terms'
+import Privacy from './pages/public/Privacy'
+import AcceptableUse from './pages/public/AcceptableUse'
+import CookiePolicy from './pages/public/CookiePolicy'
+import EmailCompliance from './pages/public/EmailCompliance'
 
 const TOKEN_STORAGE_KEY = 'crcrm_access_token'
 const REFRESH_LEEWAY_MS = 60_000
+
+function publicRoutes(authed: boolean) {
+  const page = (element: ReactNode) => <PublicLayout authed={authed}>{element}</PublicLayout>
+  return (
+    <>
+      <Route path="/" element={authed ? <Navigate to="/dashboard" replace /> : page(<Home authed={authed} />)} />
+      <Route path="/features" element={page(<Features authed={authed} />)} />
+      <Route path="/how-it-works" element={page(<HowItWorks authed={authed} />)} />
+      <Route path="/pricing" element={page(<Pricing authed={authed} />)} />
+      <Route path="/security" element={page(<Security authed={authed} />)} />
+      <Route path="/email-compliance" element={page(<EmailCompliance authed={authed} />)} />
+      <Route path="/contact" element={page(<ContactPage />)} />
+      <Route path="/terms" element={page(<Terms />)} />
+      <Route path="/privacy" element={page(<Privacy />)} />
+      <Route path="/acceptable-use" element={page(<AcceptableUse />)} />
+      <Route path="/cookie-policy" element={page(<CookiePolicy />)} />
+    </>
+  )
+}
 
 function tokenExpiryMs(token: string): number | null {
   const payload = token.split('.')[1]
@@ -126,6 +158,7 @@ export default function App() {
   if (!accessToken || !user) {
     return (
       <Routes>
+        {publicRoutes(false)}
         <Route path="/sign-in" element={<SignIn />} />
         <Route path="/sign-up" element={<SignUp />} />
         <Route path="/login" element={<Navigate to="/sign-in" replace />} />
@@ -157,11 +190,13 @@ export default function App() {
 
   return (
     <Routes>
+      {publicRoutes(true)}
       <Route path="/login" element={<Navigate to="/dashboard" replace />} />
       <Route path="/signup" element={<Navigate to="/dashboard" replace />} />
       <Route path="/sign-in" element={<Navigate to="/dashboard" replace />} />
       <Route path="/sign-up" element={<Navigate to="/dashboard" replace />} />
-      <Route path="/dashboard" element={wrap(<AnalyticsDashboard accessToken={accessToken} user={user} />)} />
+      <Route path="/dashboard" element={wrap(<Launcher user={user} />)} />
+      <Route path="/analytics" element={wrap(<AnalyticsDashboard accessToken={accessToken} user={user} />)} />
       <Route path="/contacts" element={wrap(<Contacts accessToken={accessToken} />)} />
       <Route path="/suppression" element={wrap(<SuppressionCenter accessToken={accessToken} />)} />
       <Route path="/duplicates" element={wrap(<Duplicates accessToken={accessToken} />)} />

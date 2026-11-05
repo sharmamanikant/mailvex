@@ -46,6 +46,7 @@ from app.api.scheduler import router as scheduler_router
 from app.api.segments import router as segments_router
 from app.api.sender_connections import router as sender_connections_router
 from app.api.senders import router as senders_router
+from app.api.site import router as site_router
 from app.api.suppression import router as suppression_router
 from app.api.templates import router as templates_router
 from app.api.unsubscribe_pages import router as unsubscribe_pages_router
@@ -109,6 +110,13 @@ ROUTE_LIMITS = {
 }
 GENERAL_LIMIT = (300, 60)
 
+# The public contact form is anonymous, so it gets a tight dedicated bucket.
+# Matched on an exact path (see ``rate_limit_for``) because a plain
+# ``/api/v1/contact`` prefix would also swallow the ``/api/v1/contacts``
+# workspace endpoints.
+CONTACT_ROUTE = "/api/v1/contact"
+CONTACT_LIMIT = (5, 300)
+
 
 def _is_import_job_status_poll(method: str, route: str) -> bool:
     return method == "GET" and route.startswith(f"{IMPORTS_PREFIX}/") and route.count("/") == 5
@@ -123,6 +131,8 @@ def rate_limit_for(method: str, route: str) -> tuple[str, int, int] | None:
     """
     if _is_import_job_status_poll(method, route):
         return (IMPORT_JOB_STATUS_BUCKET, *IMPORT_JOB_STATUS_LIMIT)
+    if method == "POST" and route == CONTACT_ROUTE:
+        return ("contact", *CONTACT_LIMIT)
     for prefix, (limit, window_seconds) in ROUTE_LIMITS.items():
         if route.startswith(prefix):
             return (prefix, limit, window_seconds)
@@ -301,6 +311,7 @@ app.include_router(providers_router, prefix="/api/v1")
 app.include_router(provider_connections_router, prefix="/api/v1")
 app.include_router(platform_admin_router, prefix="/api/v1")
 app.include_router(sender_connections_router, prefix="/api/v1")
+app.include_router(site_router, prefix="/api/v1")
 app.include_router(lists_router, prefix="/api/v1")
 app.include_router(tags_router, prefix="/api/v1")
 app.include_router(protected_router, prefix="/api/v1")
