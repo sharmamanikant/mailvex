@@ -5,8 +5,8 @@
 # https://mailvex.in to http://127.0.0.1:8080, which is the nginx origin below.
 #
 # Consequences of that topology, all deliberate:
-#   - PostgreSQL is on the private database host configured by POSTGRES_HOST;
-#     Redis is reachable only on the internal Docker network.
+#   - No service publishes a port on the LAN. Postgres and Redis are reachable
+#     only on the internal Docker network.
 #   - The single published port is bound to 127.0.0.1, so nginx is unreachable
 #     from other machines on 192.168.0.0/24.
 #   - TLS terminates at Cloudflare. nginx speaks plain HTTP on loopback.
@@ -21,6 +21,26 @@
 name: crcrm
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-crcrm}
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment file}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app} -d ${POSTGRES_DB:-crcrm}"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks: [crcrm-net]
+    deploy:
+      resources:
+        limits: { cpus: '1.0', memory: 512M }
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -32,28 +52,7 @@ services:
       # closed in production. No port is published either, so this is
       # defence in depth for a container-only network.
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the environment file}
-    # noeviction, not allkeys-lru. Redis holds three classes of data here:
-    #   - the Celery broker (queued send jobs)
-    #   - the Celery result backend
-    #   - rate-limit counters, warmup advisory locks, sender daily quotas
-    # Evicting a key means losing queued send work or resetting a quota counter,
-    # both of which fail silently while the campaign still reports as queued.
-    # noeviction makes a full instance fail loudly (503) instead.
-    #
-    # maxmemory is set below the container limit on purpose: Redis starts
-    # returning OOM errors at REDIS_MAXMEMORY while it still has headroom to
-    # serve reads and release memory, rather than being OOM-killed by the kernel
-    # and restart-looping. Keep REDIS_MAXMEMORY below the memory limit below.
-    command:
-      - redis-server
-      - --appendonly
-      - "yes"
-      - --requirepass
-      - ${REDIS_PASSWORD}
-      - --maxmemory
-      - ${REDIS_MAXMEMORY:-192mb}
-      - --maxmemory-policy
-      - noeviction
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
     volumes:
       - redis_data:/data
     healthcheck:
@@ -65,7 +64,7 @@ services:
     networks: [crcrm-net]
     deploy:
       resources:
-        limits: { cpus: '0.5', memory: "${REDIS_MEMORY_LIMIT:-256M}" }
+        limits: { cpus: '0.5', memory: 256M }
 
   # One-shot schema migration. backend/worker/scheduler wait for it to exit 0,
   # so the application never starts against a stale schema.
@@ -80,12 +79,10 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: ${DATABASE_URL}
-    # Bootstraps an empty database from the models and stamps it at head, then
-    # upgrades normally. The initial revision builds the schema from live model
-    # metadata, so a fresh database cannot be built by replaying the chain;
-    # see backend/app/db_bootstrap.py.
-    command: ["python", "-m", "app.db_bootstrap"]
+    command: ["alembic", "upgrade", "head"]
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks: [crcrm-net]
@@ -101,7 +98,7 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      REDIS_URL: ${REDIS_URL}
       JWT_SECRET: ${JWT_SECRET}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
@@ -114,6 +111,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -138,7 +137,7 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      REDIS_URL: ${REDIS_URL}
       JWT_SECRET: ${JWT_SECRET}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
     command: ["celery", "-A", "app.tasks.scheduler", "worker",
@@ -148,6 +147,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -172,7 +173,7 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      REDIS_URL: ${REDIS_URL}
       JWT_SECRET: ${JWT_SECRET}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
     # Run exactly one scheduler. Additional beat instances duplicate every
@@ -183,6 +184,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -200,8 +203,6 @@ services:
     build:
       context: ./frontend
       dockerfile: docker/Dockerfile
-      args:
-        APP_BUILD_REV: ${APP_BUILD_REV:-local}
     restart: unless-stopped
     depends_on:
       backend:
@@ -246,11 +247,11 @@ services:
       dockerfile: infrastructure/backup/Dockerfile
     restart: unless-stopped
     environment:
-      PGHOST: ${POSTGRES_HOST:?Set POSTGRES_HOST in the environment file}
+      PGHOST: postgres
       PGPORT: 5432
-      PGUSER: ${BACKUP_PGUSER:?Set BACKUP_PGUSER in the environment file}
-      PGPASSWORD: ${BACKUP_PGPASSWORD:?Set BACKUP_PGPASSWORD in the environment file}
-      PGDATABASE: ${POSTGRES_DB:?Set POSTGRES_DB in the environment file}
+      PGUSER: ${POSTGRES_USER:-app}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-crcrm}
       BACKUP_DIR: /backups
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-3600}
       DB_RETENTION_DAYS: ${DB_RETENTION_DAYS:-14}
@@ -264,53 +265,20 @@ services:
     volumes:
       # Same volume the API and worker write uploads into, so import CSVs and
       # error reports are captured rather than an empty directory.
-        - uploads_data:/app/.local_uploads:ro
-        # A named volume, not a host bind mount. The container runs as root, so
-        # a bind mount would leave root-owned files on the host that the deploy
-        # user cannot delete or replace. Read backups out with:
-        #   docker compose --env-file .env.production cp backup:/backups/<file> ./
-        - backups_data:/backups
-        - ${RUNTIME_ENV_FILE:?Set RUNTIME_ENV_FILE in the environment file}:/run/config/runtime.env:ro
-    networks: [crcrm-net]
-
-  # One-shot disaster recovery. Deliberately NOT the `backup` service: that one
-  # mounts uploads_data read-only so a compromised or buggy backup job can never
-  # mutate live files. Restoring needs write access, so it gets its own service
-  # that exists only under the `restore` profile.
-  #
-  #   docker compose --profile restore --env-file .env.production \\
-  #     run --rm restore
-  restore:
-    build:
-      context: .
-      dockerfile: infrastructure/backup/Dockerfile
-    profiles: ["restore"]
-    restart: "no"
-    environment:
-      PGHOST: ${POSTGRES_HOST:?Set POSTGRES_HOST in the environment file}
-      PGPORT: 5432
-      PGUSER: ${BACKUP_PGUSER:?Set BACKUP_PGUSER in the environment file}
-      PGPASSWORD: ${BACKUP_PGPASSWORD:?Set BACKUP_PGPASSWORD in the environment file}
-      PGDATABASE: ${POSTGRES_DB:?Set POSTGRES_DB in the environment file}
-      APP_PGUSER: ${POSTGRES_USER:?Set POSTGRES_USER in the environment file}
-      APP_PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment file}
-      BACKUP_DIR: /backups
-      STORAGE_DEST: /app/.local_uploads
-      CONFIG_FILE: /run/config/runtime.env
-    volumes:
-      # Read-write: this is the one place that legitimately writes the filestore.
-      - uploads_data:/app/.local_uploads
-      - backups_data:/backups:ro
+      - uploads_data:/app/.local_uploads:ro
+      - ./backups:/backups
       - ${RUNTIME_ENV_FILE:?Set RUNTIME_ENV_FILE in the environment file}:/run/config/runtime.env:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks: [crcrm-net]
 
 volumes:
+  postgres_data:
   redis_data:
   # Uploaded import CSVs and error reports. Shared by backend/worker/scheduler
   # so files survive a container recreate, and read by backup for capture.
   uploads_data:
-  # Database dumps, filestore snapshots and the captured runtime config.
-  backups_data:
 
 networks:
   crcrm-net:
